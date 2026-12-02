@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - name: Render verified VPC binding from Night42
+      - name: Preserve the deployed Novel 2 origin and VPC
         shell: bash
         run: |
           set -euo pipefail
@@ -45,23 +45,23 @@ jobs:
           python - <<'PY'
           import json, os, re, urllib.request
           from pathlib import Path
-          baseline='45bb34f4-a2cf-4fa1-9ce7-f57eedfd5f95'
           account=os.environ['CLOUDFLARE_ACCOUNT_ID']
           req=urllib.request.Request(
-              f'https://api.cloudflare.com/client/v4/accounts/{account}/workers/scripts/night42/versions/{baseline}',
+              f'https://api.cloudflare.com/client/v4/accounts/{account}/workers/scripts/novel2-preview/settings',
               headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']})
           with urllib.request.urlopen(req,timeout=25) as response:
-              version=json.load(response)
-          if not version.get('success'):
-              raise SystemExit('NOVEL2_BASELINE_UNAVAILABLE')
-          bindings=(version['result'].get('resources') or {}).get('bindings',[])
-          def binding(name): return next((x for x in bindings if x.get('name')==name),None)
-          vpc=binding('NIGHT_VPC')
-          host=(binding('NIGHT_ORIGIN_HOST') or {}).get('text','')
-          if not vpc or vpc.get('tunnel_id')!=os.environ['CLOUDFLARE_TUNNEL_ID']:
+              settings=json.load(response)
+          if not settings.get('success'):
+              raise SystemExit('NOVEL2_DEPLOYED_SETTINGS_UNAVAILABLE')
+          bindings=(settings.get('result') or {}).get('bindings') or []
+          def binding(name): return next((x for x in bindings if x.get('name')==name),{})
+          vpc=binding('NOVEL2_VPC')
+          host=binding('NOVEL2_ORIGIN_HOST').get('text','')
+          port=binding('NOVEL2_ORIGIN_PORT').get('text','')
+          if vpc.get('tunnel_id')!=os.environ['CLOUDFLARE_TUNNEL_ID']:
               raise SystemExit('NOVEL2_TUNNEL_MISMATCH')
-          if not re.fullmatch(r'[A-Za-z0-9.-]+',host):
-              raise SystemExit('NOVEL2_ORIGIN_HOST_INVALID')
+          if not re.fullmatch(r'[A-Za-z0-9.-]+',host or '') or host=='placeholder.invalid' or port!='5690':
+              raise SystemExit('NOVEL2_ORIGIN_SETTINGS_INVALID')
           print('::add-mask::'+host)
           cfg=json.loads(Path('wrangler.jsonc').read_text())
           cfg['vars']['NOVEL2_ORIGIN_HOST']=host
